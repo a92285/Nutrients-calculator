@@ -1,0 +1,227 @@
+{
+  "entities": {
+    "UserGoals": {
+      "title": "UserGoals",
+      "description": "Personal daily calorie and macronutrient targets for a single authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "calories": {
+          "type": "number",
+          "description": "Daily target calories in kcal (100 to 10000)."
+        },
+        "carbs": {
+          "type": "number",
+          "description": "Daily target carbohydrates in grams (0 to 1500)."
+        },
+        "protein": {
+          "type": "number",
+          "description": "Daily target protein in grams (0 to 1000)."
+        },
+        "fat": {
+          "type": "number",
+          "description": "Daily target fat in grams (0 to 500)."
+        },
+        "estimationScale": {
+          "type": "string",
+          "description": "AI calorie estimation strictness level: relaxed, standard, or conservative.",
+          "enum": ["relaxed", "standard", "conservative"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user goals document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user goals document was last updated."
+        }
+      },
+      "required": ["uid", "calories", "carbs", "protein", "fat", "createdAt", "updatedAt"]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "A single logged food/meal record belonging to a user on a specific local calendar date.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the food or meal.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user note such as weight, nutrition label, or half portion.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "portionSummary": {
+          "type": "string",
+          "description": "Optional concise portion or AI estimation breakdown summary.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "mealType": {
+          "type": "string",
+          "description": "Meal category slot.",
+          "enum": ["breakfast", "lunch", "dinner", "snack"]
+        },
+        "calories": {
+          "type": "number",
+          "description": "Calories in kcal (0 to 10000)."
+        },
+        "carbs": {
+          "type": "number",
+          "description": "Carbohydrates in grams (0 to 1000)."
+        },
+        "protein": {
+          "type": "number",
+          "description": "Protein in grams (0 to 1000)."
+        },
+        "fat": {
+          "type": "number",
+          "description": "Fat in grams (0 to 500)."
+        },
+        "hasPhoto": {
+          "type": "boolean",
+          "description": "Whether the entry was originally parsed from an uploaded photo."
+        },
+        "items": {
+          "type": "array",
+          "description": "Optional itemized food breakdown (max 20 items; each item has name 1..80 chars, calories 0..10000, carbs 0..1000, protein 0..1000, fat 0..500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when meal entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when meal entry was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "dateKey",
+        "name",
+        "note",
+        "portionSummary",
+        "mealType",
+        "calories",
+        "carbs",
+        "protein",
+        "fat",
+        "hasPhoto",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FoodPreset": {
+      "title": "FoodPreset",
+      "description": "A reusable user-defined food nutrition combination preset for quick manual selection or text lookup.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Unique-friendly display name of the food combination preset.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note describing the contents or portion of this combination.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "mealType": {
+          "type": "string",
+          "description": "Default meal category slot.",
+          "enum": ["breakfast", "lunch", "dinner", "snack"]
+        },
+        "calories": {
+          "type": "number",
+          "description": "Calories in kcal (0 to 10000)."
+        },
+        "carbs": {
+          "type": "number",
+          "description": "Carbohydrates in grams (0 to 1000)."
+        },
+        "protein": {
+          "type": "number",
+          "description": "Protein in grams (0 to 1000)."
+        },
+        "fat": {
+          "type": "number",
+          "description": "Fat in grams (0 to 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when preset was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "note",
+        "mealType",
+        "calories",
+        "carbs",
+        "protein",
+        "fat",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserGoals" },
+      "description": "Stores each user's daily nutrition targets (no PII)."
+    },
+    "/users/{userId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Subcollection storing a user's logged meal entries across dates."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/FoodPreset" },
+      "description": "Subcollection storing a user's reusable food nutrition presets."
+    }
+  }
+}

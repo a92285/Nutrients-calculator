@@ -1,0 +1,29 @@
+{
+  "name": "食光日誌 — 每日營養素紀錄",
+  "short_name": "食光日誌",
+  "description": "繁體中文個人每日營養素與熱量紀錄工具，支援拍照與文字解析、人工確認微調、下一餐搭配顧問與雲端跨裝置同步。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#f8fafc",
+  "icons": [
+    {
+      "src": "/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

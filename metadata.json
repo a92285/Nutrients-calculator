@@ -1,0 +1,10 @@
+{
+  "name": "食光日誌 — 每日營養素紀錄",
+  "description": "繁體中文個人每日營養素與熱量紀錄工具，支援 Gemini 拍照與文字解析、人工確認微調、下一餐搭配顧問與 Google 雲端跨裝置同步。",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

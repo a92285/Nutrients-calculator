@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    overflow-x: hidden;
+  }
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer utilities {
+  .safe-top-header {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .safe-bottom-nav {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  @media (max-width: 767.98px) {
+    .safe-main-bottom {
+      padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    .safe-bottom-nav {
+      padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+    }
+
+    @media (max-width: 767.98px) {
+      .safe-main-bottom {
+        padding-bottom: calc(6.5rem + max(env(safe-area-inset-bottom, 0px), 12px));
+      }
+    }
+
+    @media all and (display-mode: standalone) {
+      .safe-bottom-nav {
+        padding-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
+      }
+
+      @media (max-width: 767.98px) {
+        .safe-main-bottom {
+          padding-bottom: calc(6.5rem + max(env(safe-area-inset-bottom, 0px), 24px));
+        }
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

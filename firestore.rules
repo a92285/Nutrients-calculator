@@ -1,0 +1,323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3 & Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    // Pillar 5: Bounded Meal Item Breakdown Validator
+    function isValidMealItem(item) {
+      return item is map
+        && item.keys().hasAll(['name', 'calories', 'carbs', 'protein', 'fat'])
+        && item.keys().hasOnly(['name', 'calories', 'carbs', 'protein', 'fat'])
+        && item.name is string
+        && item.name.size() >= 1
+        && item.name.size() <= 80
+        && isNumberInRange(item.calories, 0, 10000)
+        && isNumberInRange(item.carbs, 0, 1000)
+        && isNumberInRange(item.protein, 0, 1000)
+        && isNumberInRange(item.fat, 0, 500);
+    }
+
+    // Pillar 2: Validation Blueprint for UserGoals
+    function isValidUserGoals(data, userId) {
+      return data.keys().hasAll(['uid', 'calories', 'carbs', 'protein', 'fat', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'calories', 'carbs', 'protein', 'fat', 'estimationScale', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isNumberInRange(data.calories, 100, 10000)
+        && isNumberInRange(data.carbs, 0, 1500)
+        && isNumberInRange(data.protein, 0, 1000)
+        && isNumberInRange(data.fat, 0, 500)
+        && (!('estimationScale' in data) || (
+          data.estimationScale is string
+          && data.estimationScale.size() <= 16
+          && data.estimationScale in ['relaxed', 'standard', 'conservative']
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for MealEntry
+    function isValidMealEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'dateKey',
+          'name',
+          'note',
+          'portionSummary',
+          'mealType',
+          'calories',
+          'carbs',
+          'protein',
+          'fat',
+          'hasPhoto',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'dateKey',
+          'name',
+          'note',
+          'portionSummary',
+          'mealType',
+          'calories',
+          'carbs',
+          'protein',
+          'fat',
+          'hasPhoto',
+          'items',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.dateKey is string
+        && data.dateKey.size() == 10
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.note is string
+        && data.note.size() <= 500
+        && data.portionSummary is string
+        && data.portionSummary.size() <= 300
+        && data.mealType is string
+        && data.mealType.size() <= 16
+        && data.mealType in ['breakfast', 'lunch', 'dinner', 'snack']
+        && isNumberInRange(data.calories, 0, 10000)
+        && isNumberInRange(data.carbs, 0, 1000)
+        && isNumberInRange(data.protein, 0, 1000)
+        && isNumberInRange(data.fat, 0, 500)
+        && data.hasPhoto is bool
+        && (!('items' in data) || (
+          data.items is list
+          && data.items.size() <= 20
+          && (data.items.size() == 0 || isValidMealItem(data.items[0]))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for FoodPreset
+    function isValidFoodPreset(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'note',
+          'mealType',
+          'calories',
+          'carbs',
+          'protein',
+          'fat',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'note',
+          'mealType',
+          'calories',
+          'carbs',
+          'protein',
+          'fat',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.note is string
+        && data.note.size() <= 500
+        && data.mealType is string
+        && data.mealType.size() <= 16
+        && data.mealType in ['breakfast', 'lunch', 'dinner', 'snack']
+        && isNumberInRange(data.calories, 0, 10000)
+        && isNumberInRange(data.carbs, 0, 1000)
+        && isNumberInRange(data.protein, 0, 1000)
+        && isNumberInRange(data.fat, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Pillar 1: Master Gate helper
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Collection: /users/{userId} (Daily Nutrition Goals, zero PII)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserGoals(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserGoals(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['calories', 'carbs', 'protein', 'fat', 'estimationScale', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Subcollection: /users/{userId}/meals/{mealId}
+      match /meals/{mealId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(mealId)
+          && existing().uid == request.auth.uid;
+
+        // Pillar 8: Secure List Queries (no get()/exists() inside list)
+        allow list: if isOwner(userId)
+          && existing().uid == request.auth.uid;
+
+        // Pillar 1 & 10: Auth -> Static Validation -> Relational Master Gate
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mealId)
+          && isValidMealEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mealId)
+          && isValidMealEntry(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().hasPhoto == existing().hasPhoto
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit meal nutrition, itemized breakdown, and details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dateKey',
+              'name',
+              'note',
+              'portionSummary',
+              'mealType',
+              'calories',
+              'carbs',
+              'protein',
+              'fat',
+              'items',
+              'updatedAt'
+            ])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mealId)
+          && existing().uid == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Subcollection: /users/{userId}/presets/{presetId}
+      match /presets/{presetId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && existing().uid == request.auth.uid;
+
+        // Pillar 8: Secure List Queries (no get()/exists() inside list)
+        allow list: if isOwner(userId)
+          && existing().uid == request.auth.uid;
+
+        // Pillar 1 & 10: Auth -> Static Validation -> Relational Master Gate
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidFoodPreset(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidFoodPreset(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit food preset nutrition and details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'note',
+              'mealType',
+              'calories',
+              'carbs',
+              'protein',
+              'fat',
+              'updatedAt'
+            ])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && existing().uid == request.auth.uid
+          && parentUserExists(userId);
+      }
+    }
+  }
+}
