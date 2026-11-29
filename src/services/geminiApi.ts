@@ -117,6 +117,34 @@ export async function compressImageFile(file: File, maxDimension = 1024): Promis
   });
 }
 
+export const AI_REQUEST_TIMEOUT_MS = 65_000;
+
+export interface AiRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export class RequestCanceledError extends Error {
+  readonly code = 'REQUEST_CANCELED';
+
+  constructor(message = '已取消本次分析請求。') {
+    super(message);
+    this.name = 'RequestCanceledError';
+  }
+}
+
+export function isRequestCanceledError(error: unknown): boolean {
+  if (error instanceof RequestCanceledError) return true;
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; name?: unknown };
+  return record.code === 'REQUEST_CANCELED';
+}
+
+function isLikelyHtmlResponse(text: string): boolean {
+  const trimmed = text.trimStart().toLowerCase();
+  return trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<body');
+}
+
 async function parseApiError(response: Response, fallbackMessage: string): Promise<string> {
   const rawText = await response.text().catch(() => '');
   if (rawText) {
@@ -129,67 +157,159 @@ async function parseApiError(response: Response, fallbackMessage: string): Promi
         return parsed.message;
       }
     } catch {
-      // Fall through to raw text
+      // Fall through to non-JSON handling
     }
-    return `HTTP ${response.status} ${response.statusText}: ${rawText}`;
+
+    if (response.status === 504) {
+      return `${fallbackMessage}：伺服器回應超時（HTTP 504），可能是 AI 模型暫時壅塞或免費伺服器正在喚醒，請直接再試一次。`;
+    }
+    if (response.status === 502 || response.status === 503) {
+      return `${fallbackMessage}：伺服器暫時忙碌或正在啟動中（HTTP ${response.status}），請稍候幾秒後再試一次。`;
+    }
+    if (isLikelyHtmlResponse(rawText)) {
+      return `${fallbackMessage} (HTTP ${response.status} ${response.statusText})`;
+    }
+
+    const compactText = rawText.trim().slice(0, 300);
+    return `HTTP ${response.status} ${response.statusText}: ${compactText}`;
+  }
+  if (response.status === 504) {
+    return `${fallbackMessage}：伺服器回應超時（HTTP 504），請直接再試一次。`;
   }
   return `${fallbackMessage} (HTTP ${response.status} ${response.statusText})`;
 }
 
-export async function analyzeFoodWithGemini(payload: {
-  note?: string;
-  imageBase64?: string;
-  imageMimeType?: string;
-  estimationScale?: EstimationScale;
-  usePaidApi?: boolean;
-  matchedPresets?: Array<{
-    name: string;
-    calories: number;
-    carbs: number;
-    protein: number;
-    fat: number;
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  init: RequestInit,
+  options: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    fallbackMessage: string;
+  }
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? AI_REQUEST_TIMEOUT_MS;
+  const externalSignal = options.signal;
+
+  if (externalSignal?.aborted) {
+    throw new RequestCanceledError();
+  }
+
+  const controller = new AbortController();
+  let didTimeout = false;
+  let didCallerAbort = false;
+
+  const onExternalAbort = () => {
+    didCallerAbort = true;
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const timeoutId = window.setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorMsg = await parseApiError(response, options.fallbackMessage);
+      throw new Error(errorMsg);
+    }
+
+    return (await response.json()) as T;
+  } catch (err) {
+    if (didCallerAbort || externalSignal?.aborted) {
+      throw new RequestCanceledError();
+    }
+    if (didTimeout) {
+      const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+      throw new Error(
+        `AI 伺服器回應超時（超過 ${seconds} 秒），可能是模型暫時壅塞或免費伺服器正在喚醒。您的輸入內容已保留，請直接再試一次。`
+      );
+    }
+    if (err instanceof TypeError) {
+      throw new Error('無法連線至伺服器，請確認網路連線正常後再試一次。');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+export async function analyzeFoodWithGemini(
+  payload: {
     note?: string;
-  }>;
-}): Promise<FoodAnalysisResult> {
-  const response = await fetch('/api/analyze-food', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ...payload,
-      usePaidApi: Boolean(payload.usePaidApi),
-      currentHour: new Date().getHours(),
-    }),
-  });
-
-  if (!response.ok) {
-    const errorMsg = await parseApiError(response, '食物營養分析失敗');
-    throw new Error(errorMsg);
-  }
-  return (await response.json()) as FoodAnalysisResult;
+    imageBase64?: string;
+    imageMimeType?: string;
+    estimationScale?: EstimationScale;
+    usePaidApi?: boolean;
+    matchedPresets?: Array<{
+      name: string;
+      calories: number;
+      carbs: number;
+      protein: number;
+      fat: number;
+      note?: string;
+    }>;
+  },
+  options?: AiRequestOptions
+): Promise<FoodAnalysisResult> {
+  return fetchJsonWithTimeout<FoodAnalysisResult>(
+    '/api/analyze-food',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        usePaidApi: Boolean(payload.usePaidApi),
+        currentHour: new Date().getHours(),
+      }),
+    },
+    {
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
+      fallbackMessage: '食物營養分析失敗',
+    }
+  );
 }
 
-export async function requestNextMealAdvice(payload: {
-  query: string;
-  remaining: MacroSummary;
-  consumed: MacroSummary;
-  goals: MacroGoals;
-  todayMeals: string[];
-  estimationScale?: EstimationScale;
-  usePaidApi?: boolean;
-}): Promise<MealAdviceResponse> {
-  const response = await fetch('/api/meal-advice', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ...payload,
-      usePaidApi: Boolean(payload.usePaidApi),
-    }),
-  });
-
-  if (!response.ok) {
-    const errorMsg = await parseApiError(response, '無法取得下一餐搭配建議');
-    throw new Error(errorMsg);
-  }
-  return (await response.json()) as MealAdviceResponse;
+export async function requestNextMealAdvice(
+  payload: {
+    query: string;
+    remaining: MacroSummary;
+    consumed: MacroSummary;
+    goals: MacroGoals;
+    todayMeals: string[];
+    estimationScale?: EstimationScale;
+    usePaidApi?: boolean;
+  },
+  options?: AiRequestOptions
+): Promise<MealAdviceResponse> {
+  return fetchJsonWithTimeout<MealAdviceResponse>(
+    '/api/meal-advice',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        usePaidApi: Boolean(payload.usePaidApi),
+      }),
+    },
+    {
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
+      fallbackMessage: '無法取得下一餐搭配建議',
+    }
+  );
 }
-

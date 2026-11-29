@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Bookmark, Camera, Loader2, PenLine, Sparkles, X } from 'lucide-react';
-import { analyzeFoodWithGemini, CompressedImage, compressImageFile } from '../services/geminiApi';
+import {
+  analyzeFoodWithGemini,
+  CompressedImage,
+  compressImageFile,
+  isRequestCanceledError,
+} from '../services/geminiApi';
 import {
   ESTIMATION_SCALE_LABELS,
   EstimationScale,
@@ -96,11 +101,37 @@ export function FoodCapturePanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestImageRequestRef = useRef(0);
   const dragDepthRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [note, setNote] = useState('');
   const [image, setImage] = useState<CompressedImage | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAnalyzing) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    setElapsedSeconds(0);
+    const intervalId = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isAnalyzing]);
 
   const exactPresetMatch = useMemo(
     () => (!image ? matchExactPresetInput(note, presets) : null),
@@ -116,6 +147,7 @@ export function FoodCapturePanel({
     const requestId = latestImageRequestRef.current + 1;
     latestImageRequestRef.current = requestId;
     setErrorMessage(null);
+    setCancelNotice(null);
 
     try {
       const compressed = await compressImageFile(file);
@@ -154,6 +186,7 @@ export function FoodCapturePanel({
     onAnalysisReady(draft);
     setNote('');
     setErrorMessage(null);
+    setCancelNotice(null);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -218,10 +251,18 @@ export function FoodCapturePanel({
     setIsDragging(false);
     setImage(null);
     setErrorMessage(null);
+    setCancelNotice(null);
+  };
+
+  const handleCancelAnalyze = () => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
   };
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAnalyzing) return;
+
     const trimmed = note.trim();
     if (!trimmed && !image) {
       setErrorMessage('請先拍攝／上傳食物照片，或輸入文字備註後再進行分析。');
@@ -234,29 +275,37 @@ export function FoodCapturePanel({
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setErrorMessage(null);
+    setCancelNotice(null);
     setIsAnalyzing(true);
 
     try {
       const referencedPresets = trimmed ? findReferencedPresetsInText(trimmed, presets) : [];
-      const result = await analyzeFoodWithGemini({
-        note: trimmed || undefined,
-        imageBase64: image?.base64,
-        imageMimeType: image?.mimeType,
-        estimationScale,
-        usePaidApi,
-        matchedPresets:
-          referencedPresets.length > 0
-            ? referencedPresets.map((p) => ({
-                name: p.name,
-                calories: p.calories,
-                carbs: p.carbs,
-                protein: p.protein,
-                fat: p.fat,
-                note: p.note,
-              }))
-            : undefined,
-      });
+      const result = await analyzeFoodWithGemini(
+        {
+          note: trimmed || undefined,
+          imageBase64: image?.base64,
+          imageMimeType: image?.mimeType,
+          estimationScale,
+          usePaidApi,
+          matchedPresets:
+            referencedPresets.length > 0
+              ? referencedPresets.map((p) => ({
+                  name: p.name,
+                  calories: p.calories,
+                  carbs: p.carbs,
+                  protein: p.protein,
+                  fat: p.fat,
+                  note: p.note,
+                }))
+              : undefined,
+        },
+        { signal: controller.signal }
+      );
 
       const draft: MealDraft = {
         dateKey: selectedDateKey,
@@ -277,9 +326,16 @@ export function FoodCapturePanel({
       setNote('');
       setImage(null);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'AI 解析失敗，請稍後再試。');
+      if (isRequestCanceledError(err)) {
+        setCancelNotice('已取消本次分析，您的照片與文字已保留，隨時可重新送出。');
+      } else {
+        setErrorMessage(err instanceof Error ? err.message : 'AI 解析失敗，請稍後再試。');
+      }
     } finally {
-      setIsAnalyzing(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -414,6 +470,7 @@ export function FoodCapturePanel({
             onChange={(e) => {
               setNote(e.target.value);
               if (errorMessage) setErrorMessage(null);
+              if (cancelNotice) setCancelNotice(null);
             }}
             maxLength={500}
             placeholder={
@@ -478,6 +535,7 @@ export function FoodCapturePanel({
                 onClick={() => {
                   setNote(example);
                   setErrorMessage(null);
+                  setCancelNotice(null);
                 }}
                 className="text-xs text-slate-600 hover:text-slate-900 underline decoration-slate-300 underline-offset-4 transition-colors text-left"
               >
@@ -496,33 +554,65 @@ export function FoodCapturePanel({
           </div>
         )}
 
-        <button
-          type="submit"
-          disabled={isAnalyzing}
-          className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
-        >
-          {isAnalyzing ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              <span>Gemini 解析營養成分中...</span>
-            </>
-          ) : exactPresetMatch ? (
-            <>
-              <Bookmark className="w-4 h-4" aria-hidden="true" />
-              <span>
-                讀取預設組合「{exactPresetMatch.preset.name}」
-                {exactPresetMatch.multiplier !== 1
-                  ? ` × ${round1(exactPresetMatch.multiplier)}`
-                  : ''}
-              </span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4" aria-hidden="true" />
-              <span>AI 解析營養成分</span>
-            </>
+        {cancelNotice && !errorMessage && !isAnalyzing && (
+          <div
+            role="status"
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:text-sm text-slate-700"
+          >
+            {cancelNotice}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="flex items-stretch gap-2">
+            <button
+              type="submit"
+              disabled={isAnalyzing}
+              className="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-65 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+            >
+              {isAnalyzing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  <span>
+                    Gemini 解析營養成分中...
+                    {elapsedSeconds >= 3 ? ` (${elapsedSeconds}s)` : ''}
+                  </span>
+                </>
+              ) : exactPresetMatch ? (
+                <>
+                  <Bookmark className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    讀取預設組合「{exactPresetMatch.preset.name}」
+                    {exactPresetMatch.multiplier !== 1
+                      ? ` × ${round1(exactPresetMatch.multiplier)}`
+                      : ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>AI 解析營養成分</span>
+                </>
+              )}
+            </button>
+
+            {isAnalyzing && (
+              <button
+                type="button"
+                onClick={handleCancelAnalyze}
+                className="min-h-[48px] px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.99] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2"
+              >
+                取消
+              </button>
+            )}
+          </div>
+
+          {isAnalyzing && elapsedSeconds >= 10 && (
+            <p aria-live="polite" className="text-xs text-slate-500 leading-relaxed">
+              模型回應較慢或雲端服務喚醒中，系統會自動切換備用路線，您也可隨時點擊「取消」重試。
+            </p>
           )}
-        </button>
+        </div>
       </form>
     </section>
   );

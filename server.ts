@@ -7,6 +7,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   executeWithRouteFallback,
   formatFullGeminiError,
+  isClientAbortError,
   ResolvedGeminiRoute,
   resolveGeminiRoute,
 } from './src/server/geminiRouting';
@@ -40,23 +41,42 @@ function getAiClientForRoute(route: ResolvedGeminiRoute): GoogleGenAI {
   });
 }
 
+function createClientAbortBridge(res: Response): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      res.off('close', onClose);
+    },
+  };
+}
+
 async function generateContentForRoute(
   ai: GoogleGenAI,
   route: ResolvedGeminiRoute,
   params: {
     contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
     config: Parameters<GoogleGenAI['models']['generateContent']>[0]['config'];
+    clientSignal?: AbortSignal;
   }
 ) {
   const result = await executeWithRouteFallback(
     route,
-    async ({ model, thinkingConfig }) => {
-      const requestConfig = thinkingConfig
-        ? {
-            ...params.config,
-            thinkingConfig,
-          }
-        : params.config;
+    async ({ model, thinkingConfig, abortSignal }) => {
+      const requestConfig = {
+        ...params.config,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+        abortSignal,
+      };
 
       return ai.models.generateContent({
         model,
@@ -65,12 +85,18 @@ async function generateContentForRoute(
       });
     },
     {
+      clientSignal: params.clientSignal,
       onTransientRetry: (model) => {
         console.warn(`Transient Gemini error on ${model} (${route.mode}), retrying...`);
       },
+      onTimeout: (model, timeoutMs) => {
+        console.warn(
+          `Gemini attempt timed out on ${model} (${route.mode}) after ${timeoutMs}ms, aborting...`
+        );
+      },
       onDowngrade: (fromModel, toModel) => {
         console.warn(
-          `Rate limit encountered on ${fromModel} (free mode), downgrading to ${toModel} and retrying once...`
+          `Fallback triggered on ${fromModel} (${route.mode}), switching to ${toModel}...`
         );
       },
     }
@@ -131,6 +157,7 @@ async function startServer() {
 
   app.post('/api/analyze-food', async (req: Request, res: Response) => {
     if (!enforceDemoRateLimit(req, res)) return;
+    const clientAbort = createClientAbortBridge(res);
     let route: ResolvedGeminiRoute | undefined;
     try {
       const {
@@ -232,6 +259,7 @@ async function startServer() {
 
       const response = await generateContentForRoute(ai, route, {
         contents: { parts },
+        clientSignal: clientAbort.signal,
         config: {
           systemInstruction: buildAnalyzeFoodSystemInstruction(scale),
           responseMimeType: 'application/json',
@@ -318,6 +346,10 @@ async function startServer() {
 
       res.json(finalized);
     } catch (error) {
+      if (isClientAbortError(error) || res.writableEnded) {
+        console.info('Client aborted /api/analyze-food request before completion.');
+        return;
+      }
       console.error('Error in /api/analyze-food:', error);
       const formatted = formatFullGeminiError(error, {
         mode: route?.mode,
@@ -325,11 +357,14 @@ async function startServer() {
         secretValuesToRedact: getSecretsToRedact(),
       });
       res.status(formatted.status).json({ error: formatted.message });
+    } finally {
+      clientAbort.cleanup();
     }
   });
 
   app.post('/api/meal-advice', async (req: Request, res: Response) => {
     if (!enforceDemoRateLimit(req, res)) return;
+    const clientAbort = createClientAbortBridge(res);
     let route: ResolvedGeminiRoute | undefined;
     try {
       const { query, remaining, consumed, goals, todayMeals, estimationScale, usePaidApi } =
@@ -375,6 +410,7 @@ async function startServer() {
 
       const response = await generateContentForRoute(ai, route, {
         contents: prompt,
+        clientSignal: clientAbort.signal,
         config: {
           systemInstruction: buildMealAdviceSystemInstruction(
             scale,
@@ -449,6 +485,10 @@ async function startServer() {
           : [],
       });
     } catch (error) {
+      if (isClientAbortError(error) || res.writableEnded) {
+        console.info('Client aborted /api/meal-advice request before completion.');
+        return;
+      }
       console.error('Error in /api/meal-advice:', error);
       const formatted = formatFullGeminiError(error, {
         mode: route?.mode,
@@ -456,6 +496,8 @@ async function startServer() {
         secretValuesToRedact: getSecretsToRedact(),
       });
       res.status(formatted.status).json({ error: formatted.message });
+    } finally {
+      clientAbort.cleanup();
     }
   });
 

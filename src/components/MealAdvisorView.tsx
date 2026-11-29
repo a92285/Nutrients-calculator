@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Loader2, PlusCircle, UtensilsCrossed } from 'lucide-react';
-import { requestNextMealAdvice } from '../services/geminiApi';
+import { isRequestCanceledError, requestNextMealAdvice } from '../services/geminiApi';
 import {
   ESTIMATION_SCALE_LABELS,
   EstimationScale,
@@ -47,38 +47,86 @@ export function MealAdvisorView({
   onOpenSettings,
   onOpenApiModeSettings,
 }: MealAdvisorViewProps) {
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [query, setQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
   const [advice, setAdvice] = useState<MealAdviceResponse | null>(null);
   const [lastQuery, setLastQuery] = useState('');
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    setElapsedSeconds(0);
+    const intervalId = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isLoading]);
+
+  const handleCancelAdvisor = () => {
+    if (!abortControllerRef.current) return;
+    abortControllerRef.current.abort();
+  };
+
   const runAdvisor = async (promptText: string) => {
+    if (isLoading) return;
+
     const trimmed = promptText.trim();
     if (!trimmed) {
       setErrorMessage('請輸入您的需求，或點選上方任一快捷建議按鈕。');
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setErrorMessage(null);
+    setCancelNotice(null);
     setIsLoading(true);
     setLastQuery(trimmed);
 
     try {
-      const result = await requestNextMealAdvice({
-        query: trimmed,
-        remaining,
-        consumed,
-        goals,
-        todayMeals: todayMealNames,
-        estimationScale,
-        usePaidApi,
-      });
+      const result = await requestNextMealAdvice(
+        {
+          query: trimmed,
+          remaining,
+          consumed,
+          goals,
+          todayMeals: todayMealNames,
+          estimationScale,
+          usePaidApi,
+        },
+        { signal: controller.signal }
+      );
       setAdvice(result);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : '無法取得建議，請稍後再試。');
+      if (isRequestCanceledError(err)) {
+        setCancelNotice('已取消本次規劃，您的提問內容已保留，隨時可重新查詢。');
+      } else {
+        setErrorMessage(err instanceof Error ? err.message : '無法取得建議，請稍後再試。');
+      }
     } finally {
-      setIsLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -204,27 +252,42 @@ export function MealAdvisorView({
               onChange={(e) => {
                 setQuery(e.target.value);
                 if (errorMessage) setErrorMessage(null);
+                if (cancelNotice) setCancelNotice(null);
               }}
               placeholder="例如：冰箱有鮭魚、豆腐跟高麗菜，晚餐怎麼配最剛好？"
               className="flex-1 min-h-[48px] rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
             />
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="min-h-[48px] px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>規劃搭配中...</span>
-                </>
-              ) : (
-                <>
-                  <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
-                  <span>取得搭配建議</span>
-                </>
+            <div className="flex items-stretch gap-2 shrink-0">
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="flex-1 sm:flex-none min-h-[48px] px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-65 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                    <span>
+                      規劃搭配中...{elapsedSeconds >= 3 ? ` (${elapsedSeconds}s)` : ''}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
+                    <span>取得搭配建議</span>
+                  </>
+                )}
+              </button>
+
+              {isLoading && (
+                <button
+                  type="button"
+                  onClick={handleCancelAdvisor}
+                  className="min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                >
+                  取消
+                </button>
               )}
-            </button>
+            </div>
           </div>
 
           {errorMessage && (
@@ -233,6 +296,15 @@ export function MealAdvisorView({
               className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs sm:text-sm text-red-700 whitespace-pre-wrap break-words"
             >
               {errorMessage}
+            </div>
+          )}
+
+          {cancelNotice && !errorMessage && !isLoading && (
+            <div
+              role="status"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:text-sm text-slate-700"
+            >
+              {cancelNotice}
             </div>
           )}
         </form>
@@ -244,10 +316,27 @@ export function MealAdvisorView({
           aria-live="polite"
           className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
         >
-          <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-600" aria-hidden="true" />
-            <span>正在依據您今日剩餘空間規劃「{lastQuery}」...</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>
+                正在依據您今日剩餘空間規劃「{lastQuery}」...
+                {elapsedSeconds >= 3 ? ` (${elapsedSeconds}s)` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCancelAdvisor}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              取消規劃
+            </button>
           </div>
+          {elapsedSeconds >= 10 && (
+            <p className="text-xs text-slate-500 leading-relaxed">
+              模型回應較慢或雲端服務喚醒中，系統會自動切換備用路線，您也可隨時點擊「取消」重試。
+            </p>
+          )}
           <div className="space-y-3 animate-pulse">
             <div className="h-4 bg-slate-100 rounded w-3/4" />
             <div className="h-24 bg-slate-100 rounded-xl" />

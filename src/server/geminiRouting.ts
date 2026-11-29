@@ -13,13 +13,25 @@ export const FREE_ADVISOR_MODEL = FREE_PRIMARY_MODEL;
 export const PAID_ANALYZE_MODEL = 'gemini-4-hydrogen';
 export const PAID_ADVISOR_MODEL = 'gemini-4-neon';
 
+// Per-attempt timeout budgets (ms) kept strictly below the 65s frontend safety timeout
+export const FREE_ANALYZE_TIMEOUT_MS = 20_000;
+export const FREE_ANALYZE_FALLBACK_TIMEOUTS_MS = [18_000, 15_000] as const;
+
+export const FREE_ADVISOR_TIMEOUT_MS = 25_000;
+export const FREE_ADVISOR_FALLBACK_TIMEOUTS_MS = [20_000, 15_000] as const;
+
+export const PAID_ANALYZE_TIMEOUT_MS = 35_000;
+export const PAID_ADVISOR_TIMEOUT_MS = 45_000;
+
 export interface ResolvedGeminiRoute {
   mode: GeminiApiMode;
   isDemo: boolean;
   apiKeyEnvVar: 'FREE_GEMINI_API_KEY' | 'PAID_GEMINI_API_KEY' | 'DEMO_GEMINI_API_KEY';
   apiKey: string;
   model: string;
+  attemptTimeoutMs: number;
   fallbackModels?: string[];
+  fallbackTimeoutMs?: number[];
   thinkingConfig?: {
     thinkingLevel: ThinkingLevel;
   };
@@ -46,7 +58,9 @@ export function resolveGeminiRoute(
         apiKeyEnvVar: 'DEMO_GEMINI_API_KEY',
         apiKey: demoApiKey,
         model: FREE_ANALYZE_MODEL,
+        attemptTimeoutMs: FREE_ANALYZE_TIMEOUT_MS,
         fallbackModels: [...FREE_FALLBACK_MODELS],
+        fallbackTimeoutMs: [...FREE_ANALYZE_FALLBACK_TIMEOUTS_MS],
         thinkingConfig: {
           thinkingLevel: ThinkingLevel.LOW,
         },
@@ -59,7 +73,9 @@ export function resolveGeminiRoute(
       apiKeyEnvVar: 'DEMO_GEMINI_API_KEY',
       apiKey: demoApiKey,
       model: FREE_ADVISOR_MODEL,
+      attemptTimeoutMs: FREE_ADVISOR_TIMEOUT_MS,
       fallbackModels: [...FREE_FALLBACK_MODELS],
+      fallbackTimeoutMs: [...FREE_ADVISOR_FALLBACK_TIMEOUTS_MS],
     };
   }
 
@@ -78,7 +94,9 @@ export function resolveGeminiRoute(
         apiKeyEnvVar: 'FREE_GEMINI_API_KEY',
         apiKey,
         model: FREE_ANALYZE_MODEL,
+        attemptTimeoutMs: FREE_ANALYZE_TIMEOUT_MS,
         fallbackModels: [...FREE_FALLBACK_MODELS],
+        fallbackTimeoutMs: [...FREE_ANALYZE_FALLBACK_TIMEOUTS_MS],
         thinkingConfig: {
           thinkingLevel: ThinkingLevel.LOW,
         },
@@ -91,7 +109,9 @@ export function resolveGeminiRoute(
       apiKeyEnvVar: 'FREE_GEMINI_API_KEY',
       apiKey,
       model: FREE_ADVISOR_MODEL,
+      attemptTimeoutMs: FREE_ADVISOR_TIMEOUT_MS,
       fallbackModels: [...FREE_FALLBACK_MODELS],
+      fallbackTimeoutMs: [...FREE_ADVISOR_FALLBACK_TIMEOUTS_MS],
     };
   }
 
@@ -109,6 +129,7 @@ export function resolveGeminiRoute(
       apiKeyEnvVar: 'PAID_GEMINI_API_KEY',
       apiKey: paidApiKey,
       model: PAID_ANALYZE_MODEL,
+      attemptTimeoutMs: PAID_ANALYZE_TIMEOUT_MS,
       thinkingConfig: {
         thinkingLevel: ThinkingLevel.LOW,
       },
@@ -121,7 +142,62 @@ export function resolveGeminiRoute(
     apiKeyEnvVar: 'PAID_GEMINI_API_KEY',
     apiKey: paidApiKey,
     model: PAID_ADVISOR_MODEL,
+    attemptTimeoutMs: PAID_ADVISOR_TIMEOUT_MS,
   };
+}
+
+export interface RouteExecutionError extends Error {
+  code?: string;
+  status?: number;
+  usedModel?: string;
+  downgradedFrom?: string;
+  originalError?: unknown;
+}
+
+export function createModelTimeoutError(model: string, timeoutMs: number): RouteExecutionError {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  const err: RouteExecutionError = new Error(
+    `模型 ${model} 回應逾時（超過 ${seconds} 秒）`
+  );
+  err.name = 'TimeoutError';
+  err.code = 'MODEL_ATTEMPT_TIMEOUT';
+  err.status = 504;
+  err.usedModel = model;
+  return err;
+}
+
+export function createClientAbortError(): RouteExecutionError {
+  const err: RouteExecutionError = new Error('使用者已取消請求或連線中斷');
+  err.name = 'ClientAbortError';
+  err.code = 'CLIENT_ABORTED';
+  err.status = 499;
+  return err;
+}
+
+export function isClientAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; name?: unknown };
+  return record.code === 'CLIENT_ABORTED' || record.name === 'ClientAbortError';
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  if (isClientAbortError(error)) return false;
+
+  if (error && typeof error === 'object') {
+    const record = error as { code?: unknown; status?: unknown; name?: unknown };
+    if (record.code === 'MODEL_ATTEMPT_TIMEOUT') return true;
+    if (record.status === 504) return true;
+    if (record.name === 'TimeoutError') return true;
+  }
+
+  const raw = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    raw.includes('deadline_exceeded') ||
+    raw.includes('timed out') ||
+    raw.includes('timeout') ||
+    raw.includes('etimedout') ||
+    raw.includes('回應逾時')
+  );
 }
 
 export function isServiceUnavailableError(error: unknown): boolean {
@@ -142,8 +218,9 @@ export function isServiceUnavailableError(error: unknown): boolean {
 }
 
 export function isNetworkTransientError(error: unknown): boolean {
+  if (isClientAbortError(error) || isTimeoutError(error)) return false;
   const raw = error instanceof Error ? error.message : String(error);
-  return raw.includes('ETIMEDOUT') || raw.includes('ECONNRESET');
+  return raw.includes('ECONNRESET') || raw.includes('EPIPE');
 }
 
 export function isTransientGeminiError(error: unknown): boolean {
@@ -170,7 +247,8 @@ export function isRateLimitError(error: unknown): boolean {
 }
 
 export function isDowngradeableFreeTierError(error: unknown): boolean {
-  return isRateLimitError(error) || isServiceUnavailableError(error);
+  if (isClientAbortError(error)) return false;
+  return isRateLimitError(error) || isServiceUnavailableError(error) || isTimeoutError(error);
 }
 
 export interface RouteExecutionResult<T> {
@@ -179,42 +257,118 @@ export interface RouteExecutionResult<T> {
   downgradedFrom?: string;
 }
 
-export interface RouteExecutionError extends Error {
-  usedModel?: string;
-  downgradedFrom?: string;
-  originalError?: unknown;
-}
-
 export async function executeWithRouteFallback<T>(
   route: ResolvedGeminiRoute,
   invoke: (attempt: {
     model: string;
     thinkingConfig?: { thinkingLevel: ThinkingLevel };
+    abortSignal: AbortSignal;
+    timeoutMs: number;
   }) => Promise<T>,
   options?: {
     sleepFn?: (ms: number) => Promise<void>;
+    clientSignal?: AbortSignal;
     onDowngrade?: (fromModel: string, toModel: string, error: unknown) => void;
     onTransientRetry?: (model: string, error: unknown) => void;
+    onTimeout?: (model: string, timeoutMs: number) => void;
   }
 ): Promise<RouteExecutionResult<T>> {
   const sleepFn =
     options?.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const clientSignal = options?.clientSignal;
+
+  const runSingleAttemptWithTimeout = async (
+    model: string,
+    thinkingConfig: { thinkingLevel: ThinkingLevel } | undefined,
+    timeoutMs: number
+  ): Promise<T> => {
+    if (clientSignal?.aborted) {
+      throw createClientAbortError();
+    }
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    let clientAborted = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    let rejectOnAbortOrTimeout: ((reason?: unknown) => void) | undefined;
+    const guardPromise = new Promise<never>((_resolve, reject) => {
+      rejectOnAbortOrTimeout = reject;
+    });
+
+    const onClientAbort = () => {
+      clientAborted = true;
+      attemptController.abort();
+      rejectOnAbortOrTimeout?.(createClientAbortError());
+    };
+
+    if (clientSignal) {
+      clientSignal.addEventListener('abort', onClientAbort, { once: true });
+    }
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        options?.onTimeout?.(model, timeoutMs);
+        attemptController.abort();
+        rejectOnAbortOrTimeout?.(createModelTimeoutError(model, timeoutMs));
+      }, timeoutMs);
+    }
+
+    try {
+      const invokePromise = invoke({
+        model,
+        thinkingConfig,
+        abortSignal: attemptController.signal,
+        timeoutMs,
+      });
+      // Prevent unhandled rejection if invoke rejects after guardPromise already won the race
+      invokePromise.catch(() => {});
+
+      return await Promise.race([invokePromise, guardPromise]);
+    } catch (error) {
+      if (clientAborted || clientSignal?.aborted) {
+        throw createClientAbortError();
+      }
+      if (timedOut) {
+        throw createModelTimeoutError(model, timeoutMs);
+      }
+      throw error;
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (clientSignal) {
+        clientSignal.removeEventListener('abort', onClientAbort);
+      }
+    }
+  };
 
   const runWithTransientRetry = async (
     model: string,
     thinkingConfig: { thinkingLevel: ThinkingLevel } | undefined,
+    timeoutMs: number,
     retryOn503: boolean
   ): Promise<T> => {
     const delays = [0, 700];
     let lastError: unknown;
     for (const delayMs of delays) {
+      if (clientSignal?.aborted) {
+        throw createClientAbortError();
+      }
       if (delayMs > 0) {
         await sleepFn(delayMs);
+        if (clientSignal?.aborted) {
+          throw createClientAbortError();
+        }
       }
       try {
-        return await invoke({ model, thinkingConfig });
+        return await runSingleAttemptWithTimeout(model, thinkingConfig, timeoutMs);
       } catch (error) {
         lastError = error;
+        if (isClientAbortError(error) || isTimeoutError(error)) {
+          throw error;
+        }
         const shouldRetry = retryOn503
           ? isTransientGeminiError(error)
           : isNetworkTransientError(error);
@@ -228,13 +382,29 @@ export async function executeWithRouteFallback<T>(
   };
 
   if (route.mode !== 'free' || !route.fallbackModels || route.fallbackModels.length === 0) {
-    const response = await runWithTransientRetry(route.model, route.thinkingConfig, true);
+    const response = await runWithTransientRetry(
+      route.model,
+      route.thinkingConfig,
+      route.attemptTimeoutMs,
+      true
+    );
     return { response, usedModel: route.model };
   }
 
-  const attempts: Array<{ model: string; thinkingConfig?: { thinkingLevel: ThinkingLevel } }> = [
-    { model: route.model, thinkingConfig: route.thinkingConfig },
-    ...route.fallbackModels.map((model) => ({ model })),
+  const attempts: Array<{
+    model: string;
+    thinkingConfig?: { thinkingLevel: ThinkingLevel };
+    timeoutMs: number;
+  }> = [
+    {
+      model: route.model,
+      thinkingConfig: route.thinkingConfig,
+      timeoutMs: route.attemptTimeoutMs,
+    },
+    ...route.fallbackModels.map((model, idx) => ({
+      model,
+      timeoutMs: route.fallbackTimeoutMs?.[idx] ?? 18_000,
+    })),
   ];
 
   const downgradedModels: string[] = [];
@@ -244,18 +414,27 @@ export async function executeWithRouteFallback<T>(
     const next = attempts[i + 1];
 
     try {
-      // On intermediate attempts in free mode, downgrade directly on 429 or 503 rather than stalling on same model
-      const response = await runWithTransientRetry(current.model, current.thinkingConfig, false);
+      // On free/demo routes, immediately downgrade on 429, 503, or per-attempt timeout
+      const response = await runWithTransientRetry(
+        current.model,
+        current.thinkingConfig,
+        current.timeoutMs,
+        false
+      );
       return {
         response,
         usedModel: current.model,
         ...(downgradedModels.length > 0 ? { downgradedFrom: downgradedModels.join(' -> ') } : {}),
       };
     } catch (error) {
+      if (isClientAbortError(error)) {
+        throw error;
+      }
+
       if (next && isDowngradeableFreeTierError(error)) {
         downgradedModels.push(current.model);
         options?.onDowngrade?.(current.model, next.model, error);
-        await sleepFn(300);
+        await sleepFn(250);
         continue;
       }
 
@@ -380,6 +559,8 @@ export function formatFullGeminiError(
     redacted.includes('尚未設定 DEMO_GEMINI_API_KEY')
   ) {
     status = 500;
+  } else if (isTimeoutError(error)) {
+    status = 504;
   } else if (!extractedStatus) {
     if (
       redacted.includes('400') ||
@@ -401,6 +582,9 @@ export function formatFullGeminiError(
   }
 
   const effectiveModel = usedModel || context?.model;
+  const userFriendlySuffix =
+    status === 504 ? '（AI 服務暫時回應緩慢，請直接再試一次）' : '';
+
   if (effectiveModel) {
     const modeLabel = context?.mode === 'paid' ? '高精度模式' : '標準模式';
     const modelLabel = downgradedFrom
@@ -408,12 +592,13 @@ export function formatFullGeminiError(
       : effectiveModel;
     return {
       status,
-      message: `[${modeLabel} · ${modelLabel}] ${redacted}`,
+      message: `[${modeLabel} · ${modelLabel}] ${redacted}${userFriendlySuffix}`,
     };
   }
 
   return {
     status,
-    message: redacted,
+    message: `${redacted}${userFriendlySuffix}`,
   };
 }
+

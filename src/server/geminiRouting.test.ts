@@ -9,9 +9,11 @@ import {
   PAID_ANALYZE_MODEL,
   executeWithRouteFallback,
   formatFullGeminiError,
+  isClientAbortError,
   isDowngradeableFreeTierError,
   isRateLimitError,
   isServiceUnavailableError,
+  isTimeoutError,
   resolveGeminiRoute,
 } from './geminiRouting';
 
@@ -264,4 +266,104 @@ test('DEMO_MODE forces standard routing with isolated DEMO_GEMINI_API_KEY even w
   assert.equal(formatted.message.includes('demo-key-99999999'), false);
   assert.ok(formatted.message.includes('[REDACTED_API_KEY]'));
 });
+
+test('executeWithRouteFallback aborts stalled primary model on timeout and downgrades automatically in free/demo mode', async () => {
+  const baseRoute = resolveGeminiRoute('analyze-food', false, sampleEnv);
+  const fastRoute = {
+    ...baseRoute,
+    attemptTimeoutMs: 30,
+    fallbackTimeoutMs: [100, 100],
+  };
+
+  const called: string[] = [];
+  let primarySignalAborted = false;
+
+  const result = await executeWithRouteFallback(
+    fastRoute,
+    async ({ model, abortSignal }) => {
+      called.push(model);
+      if (model === 'gemini-4-hydrogen') {
+        abortSignal.addEventListener('abort', () => {
+          primarySignalAborted = true;
+        });
+        // Simulate a permanently hanging upstream model call
+        return await new Promise<never>(() => {});
+      }
+      return { text: '{"ok":true}' };
+    },
+    { sleepFn: instantSleep }
+  );
+
+  assert.equal(primarySignalAborted, true);
+  assert.deepEqual(called, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  assert.equal(result.usedModel, 'gemini-3.8-flash');
+  assert.equal(result.downgradedFrom, 'gemini-4-hydrogen');
+  assert.deepEqual(result.response, { text: '{"ok":true}' });
+});
+
+test('paid mode timeout does NOT downgrade silently and formats as HTTP 504', async () => {
+  const paidRoute = {
+    ...resolveGeminiRoute('meal-advice', true, sampleEnv),
+    attemptTimeoutMs: 25,
+  };
+  const called: string[] = [];
+  let caught: unknown;
+
+  try {
+    await executeWithRouteFallback(
+      paidRoute,
+      async ({ model }) => {
+        called.push(model);
+        return await new Promise<never>(() => {});
+      },
+      { sleepFn: instantSleep }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.deepEqual(called, ['gemini-4-neon']);
+  assert.equal(isTimeoutError(caught), true);
+  const formatted = formatFullGeminiError(caught, {
+    mode: paidRoute.mode,
+    model: paidRoute.model,
+    secretValuesToRedact: ['paid-key-87654321'],
+  });
+  assert.equal(formatted.status, 504);
+  assert.ok(formatted.message.includes('高精度模式'));
+  assert.ok(formatted.message.includes('逾時'));
+});
+
+test('clientSignal abort stops execution immediately without downgrading or retrying', async () => {
+  const route = {
+    ...resolveGeminiRoute('analyze-food', false, sampleEnv),
+    attemptTimeoutMs: 5_000,
+    fallbackTimeoutMs: [5_000, 5_000],
+  };
+
+  const clientController = new AbortController();
+  const called: string[] = [];
+  let caught: unknown;
+
+  try {
+    await executeWithRouteFallback(
+      route,
+      async ({ model, abortSignal }) => {
+        called.push(model);
+        setTimeout(() => clientController.abort(), 15);
+        return await new Promise<never>((_resolve, reject) => {
+          abortSignal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      },
+      { sleepFn: instantSleep, clientSignal: clientController.signal }
+    );
+  } catch (err) {
+    caught = err;
+  }
+
+  assert.deepEqual(called, ['gemini-4-hydrogen']);
+  assert.equal(isClientAbortError(caught), true);
+  assert.equal(isTimeoutError(caught), false);
+});
+
 
