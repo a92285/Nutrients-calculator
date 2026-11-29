@@ -3,7 +3,7 @@
 繁體中文個人每日熱量與三大營養素（蛋白質、脂肪、碳水化合物）紀錄工具。結合多模態 AI 拍照／文字餐點拆解、人工確認微調、個人化下一餐搭配顧問與跨裝置雲端同步，同時內建「個人日常模式」與「公開展示模式（Demo Mode）」雙軌安全架構。
 
 <!-- 部署完成後可在此放上你的 Live Demo 網址與畫面截圖 -->
-<!-- **[線上 Live Demo 體驗連結](https://your-demo-url.example.com)** -->
+[線上 Live Demo 體驗連結](https://eatlight-demo.onrender.com/)
 
 ---
 
