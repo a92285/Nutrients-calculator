@@ -334,7 +334,9 @@ export function MealAdvisorView({
           </div>
           {elapsedSeconds >= 10 && (
             <p className="text-xs text-slate-500 leading-relaxed">
-              模型回應較慢或雲端服務喚醒中，系統會自動切換備用路線，您也可隨時點擊「取消」重試。
+              {usePaidApi && !demoMode
+                ? '高精度模型正在進行營養素配比規劃，通常需要 15～40 秒，請稍候或隨時點擊「取消」重試。'
+                : '模型回應較慢或雲端服務喚醒中，系統會自動切換備用路線，您也可隨時點擊「取消」重試。'}
             </p>
           )}
           <div className="space-y-3 animate-pulse">

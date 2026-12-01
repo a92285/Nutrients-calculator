@@ -410,7 +410,7 @@ export function SettingsView({
                   <span className="flex flex-col">
                     <span className="flex flex-wrap items-baseline gap-x-1">
                       <code className="font-mono text-[11px] text-slate-800 whitespace-nowrap">gemini-4-hydrogen</code>
-                      <span className="whitespace-nowrap">(思考程度-預設)</span>
+                      <span className="whitespace-nowrap">(思考程度-中)</span>
                     </span>
                     <code className="font-mono text-[11px] text-slate-500">gemini-3.8-flash</code>
                     <code className="font-mono text-[11px] text-slate-500">gemini-3.5-flash-lite</code>
@@ -451,7 +451,7 @@ export function SettingsView({
                   <span className="shrink-0">・下一餐顧問：</span>
                   <span className="flex flex-wrap items-baseline gap-x-1">
                     <code className="font-mono text-[11px] text-slate-800 whitespace-nowrap">gemini-4-neon</code>
-                    <span className="whitespace-nowrap">(思考程度-預設)</span>
+                    <span className="whitespace-nowrap">(思考程度-中)</span>
                   </span>
                 </li>
               </ul>

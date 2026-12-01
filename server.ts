@@ -112,6 +112,15 @@ function normalizeNumber(val: unknown, fallback = 0, decimals = 1): number {
   return Math.round(num * factor) / factor;
 }
 
+function parseJsonPayload<T>(rawText: string): T {
+  const trimmed = rawText.trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(unfenced) as T;
+}
+
 function getSecretsToRedact(): string[] {
   return [
     process.env.FREE_GEMINI_API_KEY,
@@ -341,7 +350,7 @@ async function startServer() {
         return;
       }
 
-      const parsed = JSON.parse(rawText) as RawFoodAnalysisPayload;
+      const parsed = parseJsonPayload<RawFoodAnalysisPayload>(rawText);
       const finalized = finalizeFoodAnalysisResponse(parsed);
 
       res.json(finalized);
@@ -464,7 +473,10 @@ async function startServer() {
         return;
       }
 
-      const parsed = JSON.parse(rawText);
+      const parsed = parseJsonPayload<{
+        summary?: unknown;
+        suggestions?: Array<Record<string, unknown>>;
+      }>(rawText);
       res.json({
         summary: String(parsed.summary || '').slice(0, 400),
         suggestions: Array.isArray(parsed.suggestions)

@@ -6,6 +6,7 @@ import {
   FREE_ANALYZE_MODEL,
   FREE_FALLBACK_MODELS,
   PAID_ADVISOR_MODEL,
+  PAID_ADVISOR_TIMEOUT_MS,
   PAID_ANALYZE_MODEL,
   executeWithRouteFallback,
   formatFullGeminiError,
@@ -42,7 +43,7 @@ test('resolveGeminiRoute assigns gemini-4-hydrogen primary and 2-step downgrade 
   assert.equal(advisorRoute.model, FREE_ADVISOR_MODEL);
   assert.equal(advisorRoute.model, 'gemini-4-hydrogen');
   assert.deepEqual(advisorRoute.fallbackModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
-  assert.equal(advisorRoute.thinkingConfig, undefined);
+  assert.deepEqual(advisorRoute.thinkingConfig, { thinkingLevel: ThinkingLevel.MEDIUM });
 
   // Non-boolean truthy strings should NOT enable paid mode
   const stringRoute = resolveGeminiRoute('analyze-food', 'true', sampleEnv);
@@ -67,7 +68,9 @@ test('resolveGeminiRoute assigns paid Gemini 4 models without silent downgrade w
   assert.equal(advisorRoute.model, PAID_ADVISOR_MODEL);
   assert.equal(advisorRoute.model, 'gemini-4-neon');
   assert.equal(advisorRoute.fallbackModels, undefined);
-  assert.equal(advisorRoute.thinkingConfig, undefined);
+  assert.deepEqual(advisorRoute.thinkingConfig, { thinkingLevel: ThinkingLevel.MEDIUM });
+  assert.equal(advisorRoute.attemptTimeoutMs, PAID_ADVISOR_TIMEOUT_MS);
+  assert.ok(advisorRoute.attemptTimeoutMs >= 90_000);
 });
 
 test('error classifiers detect HTTP 429 and 503 patterns accurately', () => {
@@ -252,7 +255,7 @@ test('DEMO_MODE forces standard routing with isolated DEMO_GEMINI_API_KEY even w
   assert.equal(advisorRoute.apiKey, 'demo-key-99999999');
   assert.equal(advisorRoute.model, FREE_ADVISOR_MODEL);
   assert.deepEqual(advisorRoute.fallbackModels, [...FREE_FALLBACK_MODELS]);
-  assert.equal(advisorRoute.thinkingConfig, undefined);
+  assert.deepEqual(advisorRoute.thinkingConfig, { thinkingLevel: ThinkingLevel.MEDIUM });
 
   const formatted = formatFullGeminiError(
     new Error('429 Quota exceeded for demo-key-99999999'),

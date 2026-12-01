@@ -13,7 +13,8 @@ export const FREE_ADVISOR_MODEL = FREE_PRIMARY_MODEL;
 export const PAID_ANALYZE_MODEL = 'gemini-4-hydrogen';
 export const PAID_ADVISOR_MODEL = 'gemini-4-neon';
 
-// Per-attempt timeout budgets (ms) kept strictly below the 65s frontend safety timeout
+// Per-attempt timeout budgets (ms) kept strictly below frontend safety timeouts
+// (65s for standard/analyze routes, 105s for paid meal-advice route)
 export const FREE_ANALYZE_TIMEOUT_MS = 20_000;
 export const FREE_ANALYZE_FALLBACK_TIMEOUTS_MS = [18_000, 15_000] as const;
 
@@ -21,7 +22,7 @@ export const FREE_ADVISOR_TIMEOUT_MS = 25_000;
 export const FREE_ADVISOR_FALLBACK_TIMEOUTS_MS = [20_000, 15_000] as const;
 
 export const PAID_ANALYZE_TIMEOUT_MS = 35_000;
-export const PAID_ADVISOR_TIMEOUT_MS = 45_000;
+export const PAID_ADVISOR_TIMEOUT_MS = 90_000;
 
 export interface ResolvedGeminiRoute {
   mode: GeminiApiMode;
@@ -76,6 +77,9 @@ export function resolveGeminiRoute(
       attemptTimeoutMs: FREE_ADVISOR_TIMEOUT_MS,
       fallbackModels: [...FREE_FALLBACK_MODELS],
       fallbackTimeoutMs: [...FREE_ADVISOR_FALLBACK_TIMEOUTS_MS],
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      },
     };
   }
 
@@ -112,6 +116,9 @@ export function resolveGeminiRoute(
       attemptTimeoutMs: FREE_ADVISOR_TIMEOUT_MS,
       fallbackModels: [...FREE_FALLBACK_MODELS],
       fallbackTimeoutMs: [...FREE_ADVISOR_FALLBACK_TIMEOUTS_MS],
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      },
     };
   }
 
@@ -143,6 +150,9 @@ export function resolveGeminiRoute(
     apiKey: paidApiKey,
     model: PAID_ADVISOR_MODEL,
     attemptTimeoutMs: PAID_ADVISOR_TIMEOUT_MS,
+    thinkingConfig: {
+      thinkingLevel: ThinkingLevel.MEDIUM,
+    },
   };
 }
 

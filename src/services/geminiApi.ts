@@ -118,6 +118,7 @@ export async function compressImageFile(file: File, maxDimension = 1024): Promis
 }
 
 export const AI_REQUEST_TIMEOUT_MS = 65_000;
+export const PAID_ADVISOR_REQUEST_TIMEOUT_MS = 105_000;
 
 export interface AiRequestOptions {
   signal?: AbortSignal;
@@ -308,7 +309,9 @@ export async function requestNextMealAdvice(
     },
     {
       signal: options?.signal,
-      timeoutMs: options?.timeoutMs,
+      timeoutMs:
+        options?.timeoutMs ??
+        (payload.usePaidApi ? PAID_ADVISOR_REQUEST_TIMEOUT_MS : AI_REQUEST_TIMEOUT_MS),
       fallbackMessage: '無法取得下一餐搭配建議',
     }
   );
